@@ -1,163 +1,135 @@
-import base64
-import ipaddress
-import json
-import re
-import zipfile
+import ipaddress,json,re,zipfile
 from io import BytesIO
-from urllib.parse import parse_qs, unquote, urlsplit
-
-MAX_ARCHIVE_MEMBERS = 30
-MAX_MEMBER_BYTES = 1_000_000
-HOST_RE = re.compile(r"(?i)(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?![\w.-])")
-IP_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
-SECRET_RE = re.compile(r"(?i)(password|passwd|token|secret|private[_ -]?key|psk)(\s*[:=]\s*)([^\s,;]+)")
-SUPPORTED_LINKS = ("vmess://", "vless://", "trojan://", "ss://")
-
-
-def _redact(text: str) -> str:
-    text = SECRET_RE.sub(lambda m: m.group(1) + m.group(2) + "[REDACTED]", text)
-    text = re.sub(r"(?im)^\s*(PrivateKey|PresharedKey)\s*=.*$", r"\1 = [REDACTED]", text)
-    text = re.sub(r"(?im)^\s*(<key>|<cert>|<ca>|<tls-auth>|<tls-crypt>).*$", "[REDACTED INLINE BLOCK]", text)
-    return text
-
-
-def _valid_ips(text: str) -> list[str]:
-    found = []
-    for raw in IP_RE.findall(text):
-        try:
-            ipaddress.ip_address(raw)
-            if raw not in found:
-                found.append(raw)
-        except ValueError:
-            pass
-    return found[:30]
-
-
-def _generic_scan(text: str) -> list[str]:
-    lines = []
-    hosts = list(dict.fromkeys(HOST_RE.findall(text)))[:30]
-    ips = _valid_ips(text)
-    ports = list(dict.fromkeys(re.findall(r"(?i)\b(?:port|remote)\s*[:=]?\s*(\d{1,5})\b", text)))[:20]
-    dns = list(dict.fromkeys(re.findall(r"(?i)\b(?:dns|nameserver)\s*[:=]\s*([^\s,;]+)", text)))[:20]
-    sni = list(dict.fromkeys(re.findall(r"(?i)\b(?:sni|server_name|servername)\s*[:=]\s*([^\s,;]+)", text)))[:20]
-    if hosts: lines.append("Hostnames: " + ", ".join(hosts))
-    if ips: lines.append("IPv4 addresses: " + ", ".join(ips))
-    if ports: lines.append("Possible ports: " + ", ".join(ports))
-    if dns: lines.append("DNS values: " + ", ".join(dns))
-    if sni: lines.append("SNI values: " + ", ".join(sni))
-    return lines
-
-
-def _parse_ovpn(text: str) -> list[str]:
-    out = ["Format: OpenVPN (.ovpn)"]
-    remotes = re.findall(r"(?im)^\s*remote\s+(\S+)(?:\s+(\d+))?(?:\s+(\S+))?", text)
-    if remotes:
-        out.append("Remote endpoints:")
-        out.extend(f"  • {host}" + (f":{port}" if port else "") + (f" ({proto})" if proto else "") for host, port, proto in remotes[:20])
-    protos = list(dict.fromkeys(re.findall(r"(?im)^\s*(?:proto|proto-force)\s+(\S+)", text)))
-    if protos: out.append("Protocol: " + ", ".join(protos))
-    dns = re.findall(r"(?im)^\s*dhcp-option\s+DNS\s+(\S+)", text)
-    if dns: out.append("DNS: " + ", ".join(dict.fromkeys(dns)))
-    tls = [x for x in ("tls-auth", "tls-crypt", "remote-cert-tls", "verify-x509-name") if re.search(r"(?im)^\s*" + re.escape(x) + r"\b", text)]
-    if tls: out.append("TLS directives: " + ", ".join(tls))
-    if re.search(r"(?im)^\s*<(?:ca|cert|key|tls-auth|tls-crypt)>", text):
-        out.append("Inline certificate/key material: present (contents hidden)")
-    return out
-
-
-def _parse_wireguard(text: str) -> list[str]:
-    out = ["Format: WireGuard configuration"]
-    for key in ("Address", "DNS", "Endpoint", "AllowedIPs", "PersistentKeepalive"):
-        vals = re.findall(r"(?im)^\s*" + key + r"\s*=\s*(.+)$", text)
-        if vals: out.append(f"{key}: " + "; ".join(v.strip() for v in vals[:10]))
-    if re.search(r"(?im)^\s*PrivateKey\s*=", text): out.append("PrivateKey: [REDACTED]")
-    if re.search(r"(?im)^\s*PresharedKey\s*=", text): out.append("PresharedKey: [REDACTED]")
-    return out
-
-
-def _parse_vmess(link: str) -> list[str]:
-    raw = link[len("vmess://"):].split("#", 1)[0]
-    try:
-        raw += "=" * (-len(raw) % 4)
-        obj = json.loads(base64.urlsafe_b64decode(raw.encode()).decode("utf-8", "replace"))
-        fields = [("Address", obj.get("add")), ("Port", obj.get("port")), ("Protocol", obj.get("net")), ("TLS", obj.get("tls")), ("SNI", obj.get("sni") or obj.get("host"))]
-        return ["VMess link:"] + [f"{k}: {v}" for k, v in fields if v not in (None, "")]
-    except Exception:
-        return ["VMess link detected; payload could not be parsed safely."]
-
-
-def _parse_share_link(link: str) -> list[str]:
-    scheme = link.split(":", 1)[0].lower()
-    if scheme == "vmess": return _parse_vmess(link)
-    try:
-        p = urlsplit(link)
-        host = p.hostname
-        port = p.port
-        out = [f"{scheme.upper()} link:"]
-        if host: out.append(f"Server: {host}")
-        if port: out.append(f"Port: {port}")
-        if p.username: out.append("Credential/user information: [REDACTED]")
-        q = parse_qs(p.query)
-        for key in ("type", "security", "sni", "host", "path", "serviceName", "alpn", "fp"):
-            if q.get(key): out.append(f"{key}: {', '.join(q[key])}")
-        return out
-    except Exception:
-        return [f"{scheme.upper()} link detected; malformed or unsupported link syntax."]
-
-
-def analyze_file(filename: str, data: bytes) -> str:
-    name = filename.rsplit("/", 1)[-1]
-    lower = name.lower()
-    header = f"🧊 PJAX VPN EXTRACTOR\nFile: {name}\n"
-    if lower.endswith(".zip"):
-        return header + _analyze_zip(data)
-    text = data.decode("utf-8", "replace")
-    if lower.endswith(".ovpn") or re.search(r"(?im)^\s*remote\s+\S+\s+\d+", text):
-        lines = _parse_ovpn(text)
-    elif lower.endswith(".conf") and ("[Interface]" in text or "[Peer]" in text):
-        lines = _parse_wireguard(text)
-    elif any(s in text.lower() for s in SUPPORTED_LINKS):
-        lines = []
-        for line in text.splitlines():
-            candidate = line.strip()
-            if candidate.lower().startswith(SUPPORTED_LINKS):
-                lines.extend(_parse_share_link(candidate))
-    elif lower.endswith((".ehi", ".hc", ".npv", ".npvt", ".hat")):
-        fmt = {".ehi":"HTTP Injector", ".hc":"HTTP Custom", ".npv":"NapsternetV", ".npvt":"NapsternetV", ".hat":"HA Tunnel Plus"}
-        return header + f"Format detected: {fmt[PathSuffix(lower)]}\n\nThis format needs a verified, format-specific decoder adapter. This starter does not claim to decrypt it.\n"
-    else:
-        try:
-            obj = json.loads(text)
-            text = json.dumps(obj, ensure_ascii=False)
-        except Exception:
-            pass
-        lines = ["General configuration scan:"] + _generic_scan(text)
-    lines += _generic_scan(text)
-    safe_preview = _redact(text[:1200])
-    if not lines:
-        lines = ["No recognized server fields were found."]
-    return header + "\n".join(dict.fromkeys(lines)) + "\n\nSecurity: credentials and private keys are redacted.\n"
-
-
-def PathSuffix(name: str) -> str:
-    for suffix in (".npvt", ".ehi", ".hc", ".npv", ".hat"):
-        if name.endswith(suffix): return suffix
-    return ".unknown"
-
-
-def _analyze_zip(data: bytes) -> str:
-    result = ["ZIP archive detected. Archive entries are listed/inspected only; nothing is executed."]
-    try:
-        with zipfile.ZipFile(BytesIO(data)) as zf:
-            members = [i for i in zf.infolist() if not i.is_dir()][:MAX_ARCHIVE_MEMBERS]
-            for info in members:
-                result.append(f"• {info.filename} ({info.file_size} bytes)")
-                if info.file_size > MAX_MEMBER_BYTES: continue
-                suffix = info.filename.lower()
-                if suffix.endswith((".ovpn", ".conf", ".json", ".txt", ".yaml", ".yml")):
-                    raw = zf.read(info)
-                    nested = analyze_file(info.filename, raw).splitlines()[2:18]
-                    result.extend("  " + line for line in nested)
-    except (zipfile.BadZipFile, OSError, RuntimeError):
-        result.append("Archive is invalid or could not be read.")
-    return "\n".join(result[:100]) + "\n"
+from urllib.parse import urlsplit,parse_qs
+HOST=re.compile(r"(?i)(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?![\w.-])")
+IP=re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+LINK=re.compile(r"(?i)(?:vmess|vless|trojan|ss)://[^\s\"'<>]+")
+def uniq(xs):return list(dict.fromkeys(str(x) for x in xs if x not in (None,"")))
+def valid_host(v):
+ if not v:return None
+ v=str(v).strip().strip("[]")
+ try:return str(ipaddress.ip_address(v))
+ except ValueError:return v if HOST.fullmatch(v) else None
+def hp(v):
+ v=str(v or "").strip().strip("\"'")
+ if v.startswith("[") and "]:" in v:h,p=v[1:].split("]:",1)
+ elif v.count(":")==1:h,p=v.rsplit(":",1)
+ else:return valid_host(v),None
+ try:p=int(p)
+ except ValueError:p=None
+ return valid_host(h),p if p and 1<=p<=65535 else None
+def parse_link(s):
+ scheme=s.split(":",1)[0].lower()
+ if scheme=="vmess":
+  import base64
+  try:
+   raw=s[8:].split("#",1)[0];raw+="="*(-len(raw)%4);o=json.loads(base64.urlsafe_b64decode(raw).decode())
+   return {"kind":"VMess","host":valid_host(o.get("add")),"port":o.get("port"),"protocol":o.get("net"),"tls":o.get("tls"),"sni":o.get("sni") or o.get("host"),"credential":True}
+  except Exception:return {"kind":"VMess","error":True}
+ try:
+  p=urlsplit(s);q=parse_qs(p.query)
+  return {"kind":{"vless":"VLESS","trojan":"Trojan","ss":"Shadowsocks"}.get(scheme,scheme.upper()),"host":valid_host(p.hostname),"port":p.port,"protocol":(q.get("type") or [None])[0],"tls":(q.get("security") or [None])[0],"sni":(q.get("sni") or [None])[0],"path":(q.get("path") or [None])[0],"credential":bool(p.username or p.password)}
+ except Exception:return {"kind":scheme.upper(),"error":True}
+def walk(o,f):
+ if isinstance(o,dict):
+  for k,v in o.items():
+   k=str(k).lower().replace("-","_")
+   if isinstance(v,(dict,list)):walk(v,f);continue
+   if v in (None,""):continue
+   if k in ("server","address","add","host","hostname","endpoint"):
+    h,p=hp(v);h=h or valid_host(v)
+    if h:f.setdefault("hosts",[]).append(h)
+    if p:f.setdefault("ports",[]).append(p)
+   elif k in ("port","server_port"):f.setdefault("ports",[]).append(v)
+   elif k in ("dns","nameserver","nameservers"):f.setdefault("dns",[]).extend(v if isinstance(v,list) else [v])
+   elif k in ("sni","server_name","servername"):f.setdefault("sni",[]).append(v)
+   elif k in ("network","net","type","protocol","security","tls","path","alpn"):f.setdefault(k,[]).append(v)
+ elif isinstance(o,list):
+  for x in o:walk(x,f)
+def fields_for(t):
+ f={"hosts":HOST.findall(t),"ips":[]}
+ for x in IP.findall(t):
+  try:ipaddress.ip_address(x);f["ips"].append(x)
+  except ValueError:pass
+ for k,p in {"ports":r"(?i)\b(?:port|server_port)\s*[:=]\s*[\"']?(\d{1,5})","dns":r"(?im)^\s*(?:dns|nameserver)\s*[:=]\s*[\"']?([^,\s#]+)","sni":r"(?im)^\s*(?:sni|server_name|servername)\s*[:=]\s*[\"']?([^,\s#]+)"}.items():f[k]=re.findall(p,t)
+ return f
+def extract_endpoints(filename,data):
+ t=data.decode("utf-8","replace");out=[]
+ def add(h,p,proto=None):
+  h=valid_host(h)
+  try:p=int(p)
+  except (ValueError,TypeError):return
+  e={"host":h,"port":p,"protocol":proto}
+  if h and 1<=p<=65535 and e not in out:out.append(e)
+ if filename.lower().endswith(".zip"):
+  try:
+   with zipfile.ZipFile(BytesIO(data)) as z:
+    for i in z.infolist()[:30]:
+     if not i.is_dir() and i.file_size<=1000000 and i.filename.lower().endswith((".ovpn",".conf",".json",".txt",".yaml",".yml")):out.extend(extract_endpoints(i.filename,z.read(i)))
+  except Exception:pass
+  return out[:5]
+ for s in LINK.findall(t):
+  x=parse_link(s);add(x.get("host"),x.get("port"),x.get("protocol"))
+ for h,p,pr in re.findall(r"(?im)^\s*remote\s+(\S+)(?:\s+(\d+))?(?:\s+(\S+))?",t):add(h,p,pr)
+ for v in re.findall(r"(?im)^\s*Endpoint\s*=\s*(\S+)",t):
+  h,p=hp(v);add(h,p,"WireGuard")
+ return out[:5]
+def analyze_file(filename,data):
+ name=filename.rsplit("/",1)[-1];low=name.lower()
+ if low.endswith(".zip"):
+  out=["🧊 PJAX VPN EXTRACTOR","ZIP archive: safe text entries listed; nothing is executed."]
+  try:
+   with zipfile.ZipFile(BytesIO(data)) as z:
+    for i in [x for x in z.infolist() if not x.is_dir()][:30]:
+     out.append(f"• {i.filename} ({i.file_size} bytes)")
+     if i.file_size<=1000000 and i.filename.lower().endswith((".ovpn",".conf",".json",".txt",".yaml",".yml")):out.extend(analyze_file(i.filename,z.read(i)).splitlines()[2:10])
+  except Exception:out.append("Invalid ZIP.")
+  return "\n".join(out)
+ t=data.decode("utf-8","replace");f=fields_for(t);links=[parse_link(s) for s in LINK.findall(t)];fmt="Unknown"
+ if low.endswith(".ovpn") or re.search(r"(?im)^\s*remote\s+\S+\s+\d+",t):
+  fmt="OpenVPN"
+  for h,p,pr in re.findall(r"(?im)^\s*remote\s+(\S+)(?:\s+(\d+))?(?:\s+(\S+))?",t):
+   if valid_host(h):f.setdefault("hosts",[]).append(h)
+   if p:f.setdefault("ports",[]).append(p)
+   if pr:f.setdefault("protocol",[]).append(pr)
+  f.setdefault("protocol",[]).extend(re.findall(r"(?im)^\s*proto\s+(\S+)",t));f.setdefault("dns",[]).extend(re.findall(r"(?im)^\s*dhcp-option\s+DNS\s+(\S+)",t))
+ elif low.endswith(".conf") and ("[Interface]" in t or "[Peer]" in t):
+  fmt="WireGuard"
+  for k,outk in (("Address","address"),("DNS","dns"),("AllowedIPs","allowedips"),("PersistentKeepalive","keepalive")):f.setdefault(outk,[]).extend(re.findall(r"(?im)^\s*"+k+r"\s*=\s*(.+)$",t))
+  for v in re.findall(r"(?im)^\s*Endpoint\s*=\s*(\S+)",t):
+   h,p=hp(v)
+   if h:f.setdefault("hosts",[]).append(h)
+   if p:f.setdefault("ports",[]).append(p)
+  if re.search(r"(?im)^\s*(PrivateKey|PresharedKey)\s*=",t):f["key_material"]=["present; hidden"]
+ elif links:
+  fmt="VMess/VLESS/Trojan/Shadowsocks share link"
+  for x in links:
+   for k,v in (("hosts",x.get("host")),("ports",x.get("port")),("protocol",x.get("protocol")),("tls",x.get("tls")),("sni",x.get("sni")),("path",x.get("path"))):
+    if v:f.setdefault(k,[]).append(v)
+ else:
+  try:
+   o=json.loads(t);walk(o,f);fmt="JSON VPN configuration"
+   if "outbounds" in t.lower() or "inbounds" in t.lower():fmt="sing-box / Xray JSON"
+  except Exception:
+   if "proxies:" in t or "proxy-groups:" in t:
+    fmt="Clash / Mihomo YAML"
+    for h,p in re.findall(r"(?im)^\s*server\s*:\s*[\"']?([^,\s#]+).*?\n\s*port\s*:\s*(\d+)",t):f.setdefault("hosts",[]).append(h);f.setdefault("ports",[]).append(p)
+   elif "outbounds:" in t or "inbounds:" in t:fmt="sing-box / Xray YAML"
+   elif low.endswith((".ehi",".hc",".npv",".npvt",".hat")):
+    ext=next(x for x in (".npvt",".ehi",".hc",".npv",".hat") if low.endswith(x));fmt={".ehi":"HTTP Injector",".hc":"HTTP Custom",".npv":"NapsternetV",".npvt":"NapsternetV",".hat":"HA Tunnel Plus"}[ext]
+    return f"🧊 PJAX VPN EXTRACTOR\nFormat detected: {fmt}\n\nA verified decoder for this exact app/version is not installed. The file is not decrypted and no server details are invented."
+ f={k:uniq(v if isinstance(v,list) else [v]) for k,v in f.items()}
+ out=["🧊 PJAX VPN EXTRACTOR",f"File/type: {name} · {fmt}"]
+ eps=[f"{x['host']}:{x['port']}" for x in links if x.get("host") and x.get("port")]
+ if eps:out.append("\n🔌 SERVER");out.extend("SERVER: "+x for x in uniq(eps))
+ elif f.get("hosts") or f.get("ips"):
+  out.append("\n🌐 HOST / SERVER");out.extend("HOST: "+x for x in f.get("hosts",[])[:20]);out.extend("IP: "+x for x in f.get("ips",[])[:20])
+  if f.get("ports"):out.append("PORT: "+", ".join(f["ports"][:20]))
+ else:out.append("\nNo explicit server address found in readable content.")
+ labels={"protocol":"Protocol","dns":"DNS","sni":"SNI","tls":"TLS/security","address":"Interface address","allowedips":"Allowed IPs","keepalive":"Keepalive","path":"Path","key_material":"Key material","security":"Security"}
+ for k,l in labels.items():
+  if f.get(k):out.append(l+": "+", ".join(f[k][:15]))
+ if any(x.get("credential") for x in links):out.append("Credentials/UUID: present (hidden)")
+ imports={"OpenVPN":"OpenVPN Connect → Import Profile → File → select the .ovpn file.","WireGuard":"WireGuard → + → Import from file or archive → select the .conf file.","Clash / Mihomo YAML":"Compatible Clash/Mihomo client → Profiles → import the YAML profile.","sing-box / Xray JSON":"Compatible sing-box/Xray client → import the JSON profile.","VMess/VLESS/Trojan/Shadowsocks share link":"Compatible client such as v2rayNG or NekoBox → + → import from clipboard or scan link."}
+ out.extend(["\n📲 WHERE / HOW TO IMPORT",imports.get(fmt,"Use the app that exported the configuration and choose Import profile/configuration."),"\n🩺 SERVER STATUS","Reachability: awaiting bounded TCP check." if extract_endpoints(filename,data) else "Reachability: not tested; no explicit host:port found.","Account/subscription expiry: cannot be confirmed from config contents alone.","\n🔐 Passwords, tokens, UUIDs and private keys are hidden."])
+ return "\n".join(out)
