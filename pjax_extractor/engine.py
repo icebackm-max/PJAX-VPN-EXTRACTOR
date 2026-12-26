@@ -85,6 +85,11 @@ def extract_endpoints(filename,data):
     for value in x:visit(value)
   visit(obj)
  except Exception:pass
+ # Some authorised exports may expose a readable key/value representation.
+ if filename.lower().endswith(".hat") and not out:
+  hosts=re.findall(r"(?im)^\\s*(?:server|host|ssh_host)\\s*[:=]\\s*[\\\"']?([^,\\s#]+)",t)
+  ports=re.findall(r"(?im)^\\s*(?:port|ssh_port)\\s*[:=]\\s*[\\\"']?(\\d{1,5})",t)
+  if len(hosts)==1 and len(ports)==1:add(hosts[0],ports[0],"HA Tunnel Plus (readable fields)")
  return out[:5]
 def analyze_file(filename,data):
  name=filename.rsplit("/",1)[-1];low=name.lower()
@@ -142,7 +147,7 @@ def analyze_file(filename,data):
     fmt="Clash / Mihomo YAML"
     for h,p in re.findall(r"(?im)^\s*server\s*:\s*[\"']?([^,\s#]+).*?\n\s*port\s*:\s*(\d+)",t):f.setdefault("hosts",[]).append(h);f.setdefault("ports",[]).append(p)
    elif "outbounds:" in t or "inbounds:" in t:fmt="sing-box / Xray YAML"
-   elif low.endswith((".ehi",".hc",".npv",".npvt",".hat")):
+   elif low.endswith((".ehi",".hc",".npv",".npvt")):
     ext=next(x for x in (".npvt",".ehi",".hc",".npv",".hat") if low.endswith(x));fmt={".ehi":"HTTP Injector",".hc":"HTTP Custom",".npv":"NapsternetV",".npvt":"NapsternetV",".hat":"HA Tunnel Plus"}[ext]
     return f"🧊 PJAX VPN EXTRACTOR\nFormat detected: {fmt}\n\nA verified decoder for this exact app/version is not installed. The file is not decrypted and no server details are invented."
  if hat_file:fmt="HA Tunnel Plus .hat (readable fields only)"
