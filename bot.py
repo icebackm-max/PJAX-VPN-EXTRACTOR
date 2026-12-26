@@ -16,6 +16,11 @@ logging.basicConfig(
 )
 log = logging.getLogger("pjax-vpn-extractor")
 
+# HTTPX logs full Telegram Bot API request URLs, which contain the bot token.
+# Keep transport request URLs out of Render logs to prevent credential exposure.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHANNEL = os.getenv("REQUIRED_CHANNEL", "@PJAX_UPDATES").strip()
 GROUP = os.getenv("REQUIRED_GROUP", "@PJAX_COMMUNITY").strip()
