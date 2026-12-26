@@ -13,7 +13,7 @@ class Tests(unittest.TestCase):
   self.assertIn("HA Tunnel Plus",r);self.assertIn("No server details are guessed",r)
  def test_hat_readable_fields_are_reported(self):
   r=analyze_file("sample.hat",b"server=ssh.example.com\nport=443\nsni=cdn.example.com\n")
-  self.assertIn("HA Tunnel Plus .hat",r);self.assertIn("ssh.example.com",r);self.assertIn("443",r);self.assertIn("cdn.example.com",r);self.assertEqual(extract_endpoints("sample.hat",b"server=ssh.example.com\\nport=443\\n")[0]["port"],443)
+  self.assertIn("HA Tunnel Plus .hat",r);self.assertIn("ssh.example.com",r);self.assertIn("443",r);self.assertIn("cdn.example.com",r);self.assertEqual(extract_endpoints("sample.hat",b"server=ssh.example.com\nport=443\n")[0]["port"],443)
  def test_vless(self):
   r=analyze_file("x.txt",b"vless://12345678-1234-1234-1234-123456789012@edge.example.com:443?type=ws&security=tls&sni=cdn.example.com")
   self.assertIn("edge.example.com",r);self.assertIn("443",r);self.assertIn("cdn.example.com",r);self.assertNotIn("12345678-1234",r)
