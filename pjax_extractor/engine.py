@@ -145,6 +145,7 @@ def analyze_file(filename,data):
    elif low.endswith((".ehi",".hc",".npv",".npvt",".hat")):
     ext=next(x for x in (".npvt",".ehi",".hc",".npv",".hat") if low.endswith(x));fmt={".ehi":"HTTP Injector",".hc":"HTTP Custom",".npv":"NapsternetV",".npvt":"NapsternetV",".hat":"HA Tunnel Plus"}[ext]
     return f"🧊 PJAX VPN EXTRACTOR\nFormat detected: {fmt}\n\nA verified decoder for this exact app/version is not installed. The file is not decrypted and no server details are invented."
+ if hat_file:fmt="HA Tunnel Plus .hat (readable fields only)"
  f={k:uniq(v if isinstance(v,list) else [v]) for k,v in f.items()}
  out=["🧊 PJAX VPN EXTRACTOR",f"File/type: {name} · {fmt}"]
  eps=[f"{x['host']}:{x['port']}" for x in links if x.get("host") and x.get("port")]
