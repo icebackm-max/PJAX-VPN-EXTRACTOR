@@ -86,9 +86,9 @@ async def inspect(m,name,data,status=None):
   eps=extract_endpoints(name,data)
   if eps:
    results=await asyncio.gather(*(check(x["host"],x["port"]) for x in eps[:5]))
-   extra=["\\n🩺 REAL TCP REACHABILITY"]+[f'{x["host"]}:{x["port"]} — {r}' for x,r in zip(eps[:5],results)]
+   extra=["\n🩺 REAL TCP REACHABILITY"]+[f'{x["host"]}:{x["port"]} — {r}' for x,r in zip(eps[:5],results)]
    extra.append("This is only a TCP port check, not VPN login/tunnel verification. Account expiry cannot be confirmed by this check.")
-   report=report.replace("Reachability: awaiting bounded TCP check.","\\n".join(extra))
+   report=report.replace("Reachability: awaiting bounded TCP check.","\n".join(extra))
   else:
    report=report.replace("Reachability: awaiting bounded TCP check.","Reachability: not tested; no explicit host:port endpoint found.")
   chunks=[report[i:i+3900] for i in range(0,len(report),3900)] or ["No readable configuration found."]
