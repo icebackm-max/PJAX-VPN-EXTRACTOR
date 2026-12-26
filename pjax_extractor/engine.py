@@ -102,15 +102,15 @@ def analyze_file(filename,data):
  if hat_file:
   # HA Tunnel Plus exports encrypted configuration files. Only inspect content
   # when it is clearly readable structured text; never guess/decrypt ciphertext.
-  printable=sum(ch.isprintable() or ch in "\\r\\n\\t" for ch in t)/max(1,len(t))
+  printable=sum(ch.isprintable() or ch in "\r\n\t" for ch in t)/max(1,len(t))
   readable_json=False
   try:
    parsed_hat=json.loads(t)
    readable_json=isinstance(parsed_hat,(dict,list))
   except Exception:pass
-  explicit_fields=bool(re.search(r"(?im)^\\s*(?:server|host|ssh_host|ssh_port|port|sni|server_name|payload|proxy|dns|protocol|tls|ssl|expiry|expiration)\\s*[:=]",t))
+  explicit_fields=bool(re.search(r"(?im)^\s*(?:server|host|ssh_host|ssh_port|port|sni|server_name|payload|proxy|dns|protocol|tls|ssl|expiry|expiration)\s*[:=]",t))
   if printable<0.90 or not (readable_json or explicit_fields):
-   return "🧊 PJAX VPN EXTRACTOR\\nFormat detected: HA Tunnel Plus (.hat) · app version reported: 1.7.1\\n\\nStatus: encrypted or unsupported export.\\nPJAX cannot verify or decode this file yet. No server details are guessed.\\n\\nNext step: provide a readable export or an authorised sample fixture so the exact v1.7.1 format can be validated."
+   return "🧊 PJAX VPN EXTRACTOR\nFormat detected: HA Tunnel Plus (.hat) · app version reported: 1.7.1\n\nStatus: encrypted or unsupported export.\nPJAX cannot verify or decode this file yet. No server details are guessed.\n\nNext step: provide a readable export or an authorised sample fixture so the exact v1.7.1 format can be validated."
  f=fields_for(t);links=[parse_link(s) for s in LINK.findall(t)];fmt="Unknown"
  if hat_file:fmt="HA Tunnel Plus .hat (readable fields only)"
  if low.endswith(".ovpn") or re.search(r"(?im)^\s*remote\s+\S+\s+\d+",t):
