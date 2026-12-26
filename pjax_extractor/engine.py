@@ -97,7 +97,22 @@ def analyze_file(filename,data):
      if i.file_size<=1000000 and i.filename.lower().endswith((".ovpn",".conf",".json",".txt",".yaml",".yml")):out.extend(analyze_file(i.filename,z.read(i)).splitlines()[2:10])
   except Exception:out.append("Invalid ZIP.")
   return "\n".join(out)
- t=data.decode("utf-8","replace");f=fields_for(t);links=[parse_link(s) for s in LINK.findall(t)];fmt="Unknown"
+ t=data.decode("utf-8","replace")
+ hat_file=low.endswith(".hat")
+ if hat_file:
+  # HA Tunnel Plus exports encrypted configuration files. Only inspect content
+  # when it is clearly readable structured text; never guess/decrypt ciphertext.
+  printable=sum(ch.isprintable() or ch in "\\r\\n\\t" for ch in t)/max(1,len(t))
+  readable_json=False
+  try:
+   parsed_hat=json.loads(t)
+   readable_json=isinstance(parsed_hat,(dict,list))
+  except Exception:pass
+  explicit_fields=bool(re.search(r"(?im)^\\s*(?:server|host|ssh_host|ssh_port|port|sni|server_name|payload|proxy|dns|protocol|tls|ssl|expiry|expiration)\\s*[:=]",t))
+  if printable<0.90 or not (readable_json or explicit_fields):
+   return "🧊 PJAX VPN EXTRACTOR\\nFormat detected: HA Tunnel Plus (.hat) · app version reported: 1.7.1\\n\\nStatus: encrypted or unsupported export.\\nPJAX cannot verify or decode this file yet. No server details are guessed.\\n\\nNext step: provide a readable export or an authorised sample fixture so the exact v1.7.1 format can be validated."
+ f=fields_for(t);links=[parse_link(s) for s in LINK.findall(t)];fmt="Unknown"
+ if hat_file:fmt="HA Tunnel Plus .hat (readable fields only)"
  if low.endswith(".ovpn") or re.search(r"(?im)^\s*remote\s+\S+\s+\d+",t):
   fmt="OpenVPN"
   for h,p,pr in re.findall(r"(?im)^\s*remote\s+(\S+)(?:\s+(\d+))?(?:\s+(\S+))?",t):
@@ -138,7 +153,7 @@ def analyze_file(filename,data):
   out.append("\n🌐 HOST / SERVER");out.extend("HOST: "+x for x in f.get("hosts",[])[:20]);out.extend("IP: "+x for x in f.get("ips",[])[:20])
   if f.get("ports"):out.append("PORT: "+", ".join(f["ports"][:20]))
  else:out.append("\nNo explicit server address found in readable content.")
- labels={"protocol":"Protocol","dns":"DNS","sni":"SNI","tls":"TLS/security","address":"Interface address","allowedips":"Allowed IPs","keepalive":"Keepalive","path":"Path","key_material":"Key material","security":"Security"}
+ labels={"protocol":"Protocol","dns":"DNS","sni":"SNI","tls":"TLS/security","address":"Interface address","allowedips":"Allowed IPs","keepalive":"Keepalive","path":"Path","key_material":"Key material","security":"Security","payload":"Payload","proxy":"Proxy","ssh_host":"SSH host","ssh_port":"SSH port"}
  for k,l in labels.items():
   if f.get(k):out.append(l+": "+", ".join(f[k][:15]))
  if any(x.get("credential") for x in links):out.append("Credentials/UUID: present (hidden)")
