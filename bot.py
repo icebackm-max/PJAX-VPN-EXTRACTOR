@@ -1,6 +1,8 @@
 import logging
 import os
 from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -185,9 +187,38 @@ async def post_init(app: Application) -> None:
     ])
 
 
+class HealthHandler(BaseHTTPRequestHandler):
+    """Small HTTP endpoint required when hosted as a Render Web Service."""
+
+    def do_GET(self) -> None:
+        if self.path not in {"/", "/health"}:
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(b"not found")
+            return
+        body = b'{"service":"PJAX VPN EXTRACTOR","status":"ok"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args) -> None:
+        # Avoid noisy request logs; Render health checks need no access log.
+        return
+
+
+def start_health_server() -> None:
+    port = int(os.getenv("PORT", "10000"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    Thread(target=server.serve_forever, name="pjax-health", daemon=True).start()
+    log.info("Health endpoint listening on port %s", port)
+
+
 def main() -> None:
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN is missing. Set it in the environment; never commit it.")
+    start_health_server()
     app = Application.builder().token(BOT_TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
