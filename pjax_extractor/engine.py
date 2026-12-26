@@ -87,8 +87,8 @@ def extract_endpoints(filename,data):
  except Exception:pass
  # Some authorised exports may expose a readable key/value representation.
  if filename.lower().endswith(".hat") and not out:
-  hosts=re.findall(r"(?im)^\s*(?:server|host|ssh_host)\s*[:=]\s*[\\"']?([^,\s#]+)",t)
-  ports=re.findall(r"(?im)^\s*(?:port|ssh_port)\s*[:=]\s*[\\"']?(\d{1,5})",t)
+  hosts=re.findall(r"""(?im)^\s*(?:server|host|ssh_host)\s*[:=]\s*["']?([^,\s#]+)""",t)
+  ports=re.findall(r"""(?im)^\s*(?:port|ssh_port)\s*[:=]\s*["']?(\d{1,5})""",t)
   if len(hosts)==1 and len(ports)==1:add(hosts[0],ports[0],"HA Tunnel Plus (readable fields)")
  return out[:5]
 def analyze_file(filename,data):
