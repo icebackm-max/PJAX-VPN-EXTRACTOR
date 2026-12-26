@@ -73,6 +73,18 @@ def extract_endpoints(filename,data):
  for h,p,pr in re.findall(r"(?im)^\s*remote\s+(\S+)(?:\s+(\d+))?(?:\s+(\S+))?",t):add(h,p,pr)
  for v in re.findall(r"(?im)^\s*Endpoint\s*=\s*(\S+)",t):
   h,p=hp(v);add(h,p,"WireGuard")
+ try:
+  obj=json.loads(t); found={}
+  def visit(x):
+   if isinstance(x,dict):
+    host=x.get("server") or x.get("address") or x.get("add")
+    port=x.get("server_port") or x.get("port")
+    if host and port:add(host,port,x.get("type"))
+    for value in x.values():visit(value)
+   elif isinstance(x,list):
+    for value in x:visit(value)
+  visit(obj)
+ except Exception:pass
  return out[:5]
 def analyze_file(filename,data):
  name=filename.rsplit("/",1)[-1];low=name.lower()
