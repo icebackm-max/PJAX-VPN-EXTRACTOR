@@ -9,10 +9,10 @@ class Tests(unittest.TestCase):
   self.assertIn("wg.example.com",r);self.assertNotIn("SECRETKEY",r);self.assertIn("51820",r)
  def test_ehi_honest(self):self.assertIn("verified decoder",analyze_file("x.ehi",b"encrypted"))
  def test_hat_encrypted_is_not_guessed(self):
-  r=analyze_file("sample.hat",b"\\x00\\xff\\x01encrypted")
+  r=analyze_file("sample.hat",b"\x00\xff\x01encrypted")
   self.assertIn("HA Tunnel Plus",r);self.assertIn("No server details are guessed",r)
  def test_hat_readable_fields_are_reported(self):
-  r=analyze_file("sample.hat",b"server=ssh.example.com\\nport=443\\nsni=cdn.example.com\\n")
+  r=analyze_file("sample.hat",b"server=ssh.example.com\nport=443\nsni=cdn.example.com\n")
   self.assertIn("HA Tunnel Plus .hat",r);self.assertIn("ssh.example.com",r);self.assertIn("443",r);self.assertIn("cdn.example.com",r)
  def test_vless(self):
   r=analyze_file("x.txt",b"vless://12345678-1234-1234-1234-123456789012@edge.example.com:443?type=ws&security=tls&sni=cdn.example.com")
