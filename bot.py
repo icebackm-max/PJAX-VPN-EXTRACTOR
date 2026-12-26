@@ -189,10 +189,6 @@ async def main():
   log.info("PJAX webhook receiver started on port %s; Telegram webhook configured.",PORT)
   await asyncio.Event().wait()
  finally:
-  try:
-   await a.bot.delete_webhook(drop_pending_updates=False)
-  except Exception:
-   log.exception("Could not clear Telegram webhook during shutdown")
   await runner.cleanup()
   if a.running:
    await a.stop()
